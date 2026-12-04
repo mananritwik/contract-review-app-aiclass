@@ -10,23 +10,23 @@ Upload a contract on the left, ask a question on the right, and the app returns:
 
 If the contract doesn't cover the question, the app says so instead of guessing.
 
-The front end is plain HTML, CSS and JavaScript. It has no frameworks, no `npm` and no build step. The AI work happens in an [n8n](https://n8n.io) workflow that the app calls through a webhook.
+The front end is plain HTML, CSS and JavaScript. It has no frameworks, no `npm` and no build step. The AI work happens in two [n8n](https://n8n.io) workflows that the app calls through webhooks: one indexes the contract when you upload it, the other answers each question.
 
 ---
 
 ## Features
 
-- **Upload and preview the PDF.** Drag and drop it or browse for it, then read it in the built-in viewer.
+- **Upload and preview the PDF.** Drag and drop it or browse for it, then read it in the built-in viewer. The PDF is sent for indexing once, right after upload; the chat unlocks when indexing succeeds.
 - **Chat panel.** It includes suggested starter questions, and you press Enter to send (Shift + Enter adds a new line).
 - **Cited answers.** Citations appear as numbered clause cards under each answer.
 - **Clear "not in the contract" replies.** These are shown in muted text rather than as a confident answer.
-- **Error messages.** These cover timeouts, an inactive webhook, server errors and badly formatted replies.
+- **Error messages.** These cover timeouts, an inactive webhook, server errors and badly formatted replies. If indexing fails, the app says why and lets you upload again.
 - **Light and dark mode.** The app follows your system setting.
 - **Phone layout.** On narrow screens the two panels stack.
 
 ## Quick start
 
-You need an n8n workflow with a Webhook trigger (see [n8n workflow requirements](#n8n-workflow-requirements)) and any way to serve static files.
+You need two n8n workflows, each with a Webhook trigger (see [n8n workflow requirements](#n8n-workflow-requirements)) and any way to serve static files.
 
 ```bash
 git clone https://github.com/mananritwik/contract-review-app-aiclass.git
@@ -34,11 +34,12 @@ cd contract-review-app-aiclass
 cp config.example.js config.js
 ```
 
-Open `config.js` and paste in your webhook URL:
+Open `config.js` and paste in your two webhook URLs:
 
 ```js
 window.CONTRACT_REVIEW_CONFIG = {
-  webhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-WEBHOOK-ID"
+  ingestWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-INGEST-WEBHOOK-ID",
+  chatWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-CHAT-WEBHOOK-ID"
 };
 ```
 
@@ -48,7 +49,7 @@ Serve the folder and open it in a browser:
 python3 -m http.server 8777
 ```
 
-Go to http://localhost:8777, upload `sample-contract.pdf` and ask a question.
+Go to http://localhost:8777, upload `sample-contract.pdf`, wait for **Indexed · ready for questions**, and ask a question.
 
 > **Why a server?** Opening `index.html` directly (`file://`) mostly works. Serving over `http://` gives the page a proper origin, which makes CORS on the webhook easier to set up.
 
@@ -57,29 +58,41 @@ Go to http://localhost:8777, upload `sample-contract.pdf` and ask a question.
 ```mermaid
 sequenceDiagram
     participant U as Browser (this app)
-    participant N as n8n webhook
-    participant AI as Workflow (PDF text + LLM)
-    U->>N: POST multipart/form-data<br/>file = contract.pdf, message = question
-    N->>AI: Extract text, retrieve relevant clauses, answer
-    AI-->>N: { response, citation[], reasoning }
-    N-->>U: JSON reply
+    participant I as Ingestion webhook
+    participant V as Vector store (shared, in memory)
+    participant C as Chat webhook
+    U->>I: On upload: POST multipart/form-data<br/>data = contract.pdf
+    I->>V: Clear store, extract text, chunk, embed, insert
+    I-->>U: 2xx (chat unlocks)
+    U->>C: Per question: POST multipart/form-data<br/>message = question
+    C->>V: Retrieve relevant clauses
+    C-->>U: { response, citation[], reasoning }
     U->>U: Render answer, citation cards, reasoning
 ```
 
-Each time you press Send, the app uploads the contract again along with your question. Your workflow doesn't need to remember anything between requests.
+The contract goes to the ingestion webhook **once**, right after upload. Each question then sends only the typed message. The vector store is a single shared store that the ingestion workflow clears and rewrites on every upload, so there's no session or document ID: one contract is loaded at a time.
 
-### Request
+### Ingestion request
 
-`POST` to your webhook URL as `multipart/form-data`:
+`POST` to `ingestWebhookUrl` as `multipart/form-data`:
 
-| Field     | Type   | Contents                     |
-|-----------|--------|------------------------------|
-| `file`    | binary | The uploaded PDF             |
-| `message` | text   | The question the user typed  |
+| Field  | Type   | Contents         |
+|--------|--------|------------------|
+| `data` | binary | The uploaded PDF |
 
-### Response
+Any 2xx status counts as success; the response body is ignored. While this request is in flight the app shows **Indexing contract…** and keeps the chat disabled. If it fails, the app shows the error and an **Upload again** button.
 
-The webhook must return a single JSON object, with no Markdown fences and no extra text:
+### Chat request
+
+`POST` to `chatWebhookUrl` as `multipart/form-data`:
+
+| Field     | Type | Contents                    |
+|-----------|------|-----------------------------|
+| `message` | text | The question the user typed |
+
+### Chat response
+
+The chat webhook must return a single JSON object, with no Markdown fences and no extra text:
 
 ```json
 {
@@ -97,7 +110,7 @@ The webhook must return a single JSON object, with no Markdown fences and no ext
 | `citation`  | string[]   | Each item is one relevant clause, with its section or page. Always an array; `[]` if nothing relevant was found. |
 | `reasoning` | string     | One or two sentences on how the citations support the answer. |
 
-If the contract doesn't answer the question, the webhook should return:
+If the contract doesn't answer the question, the chat webhook should return:
 
 ```json
 { "response": "This information is not mentioned in the contract.", "citation": [], "reasoning": "" }
@@ -107,35 +120,50 @@ The app also accepts a few common variations. It unwraps a one-item array, which
 
 ## n8n workflow requirements
 
+Both workflows:
+
 | Setting | Value |
 |---|---|
 | Webhook node → HTTP Method | `POST` |
-| Webhook node → Respond | **Using "Respond to Webhook" Node**, so the app gets the final answer, not an instant acknowledgement |
 | Webhook node → Options → Allowed Origins (CORS) | The origin you serve the app from, e.g. `http://localhost:8777`, or `*` |
-| Binary data | The PDF arrives as binary property **`file`**. Pass it to an *Extract from File* (PDF) node |
+
+Ingestion workflow:
+
+| Setting | Value |
+|---|---|
+| Binary data | The PDF arrives as binary property **`data`**. Pass it to a PDF loader / *Extract from File* node |
+| Vector store | Clear it, then insert the new contract's chunks |
+| Webhook node → Respond | After indexing finishes (e.g. **When Last Node Finishes** or a Respond to Webhook node at the end), so the chat doesn't unlock before the store is ready |
+
+Chat workflow:
+
+| Setting | Value |
+|---|---|
+| Webhook node → Respond | **Using "Respond to Webhook" Node**, so the app gets the final answer, not an instant acknowledgement |
 | Question | Available as `{{ $json.body.message }}` |
-| Respond to Webhook node | Respond with JSON in the shape above |
+| Respond to Webhook node | Respond with JSON in the chat response shape above |
 
 ### Test URL vs production URL
 
 | URL | When it works |
 |---|---|
-| `…/webhook-test/<id>` | Only right after you click **Execute workflow** in the editor. It accepts **one** request per click. |
+| `…/webhook-test/<id>` | Only right after you click **Execute workflow** in the editor. It accepts **one** request per click, so click it on the ingestion workflow before each upload and on the chat workflow before each question. |
 | `…/webhook/<id>` | Whenever the workflow is **activated**. Use this one for normal use. |
 
 ## Configuration
 
-All settings live in `config.js`, which git ignores so your webhook URL is never committed.
+All settings live in `config.js`, which git ignores so your webhook URLs are never committed.
 
 | Key | Required | Description |
 |---|---|---|
-| `webhookUrl` | Yes | Full URL of your n8n webhook |
+| `ingestWebhookUrl` | Yes | Full URL of the ingestion webhook (receives the PDF on upload) |
+| `chatWebhookUrl` | Yes | Full URL of the chat webhook (receives each question) |
 
 Other settings are at the top of `script.js`:
 
 | Constant | Default | Description |
 |---|---|---|
-| `REQUEST_TIMEOUT_MS` | `120000` | How long to wait for the webhook before giving up (2 minutes) |
+| `REQUEST_TIMEOUT_MS` | `120000` | How long to wait for either webhook before giving up (2 minutes) |
 | `NOT_FOUND_TEXT` | `"This information is not mentioned in the contract."` | The reply that gets the muted "not found" style |
 
 ## Project structure
@@ -144,9 +172,9 @@ Other settings are at the top of `script.js`:
 contract-review-app-aiclass/
 ├── index.html           # Layout: contract panel + chat panel
 ├── style.css            # Design tokens, light/dark themes, responsive layout
-├── script.js            # Upload, chat rendering, webhook call, error handling
+├── script.js            # Upload + ingestion, chat rendering, webhook calls, error handling
 ├── config.example.js    # Template; copy to config.js
-├── config.js            # Your webhook URL (git-ignored, create it yourself)
+├── config.js            # Your webhook URLs (git-ignored, create it yourself)
 ├── sample-contract.pdf  # Fictional contract for testing
 └── README.md
 ```
@@ -168,11 +196,12 @@ contract-review-app-aiclass/
 
 ## Troubleshooting
 
-| Message in the chat | Likely cause | Fix |
+| Message | Likely cause | Fix |
 |---|---|---|
-| *No webhook set…* (toast) | `config.js` is missing or still has the placeholder | Copy `config.example.js` to `config.js` and add your URL |
+| *No chat webhook set…* (toast) or *No ingestion webhook set…* (under the PDF) | `config.js` is missing, uses the old `webhookUrl` key, or still has the placeholder | Copy `config.example.js` to `config.js` and add both URLs |
+| *Couldn't index the contract…* (under the PDF) | The ingestion webhook failed; the rest of the message says why (404, timeout, CORS, server error) | Fix the cause, then click **Upload again** |
 | *Couldn't reach the review service…* | CORS isn't allowed for your origin, the network is down, or n8n returned an error without CORS headers | Set **Allowed Origins** on the Webhook node, then check the workflow's **Executions** tab |
-| *…isn't listening (404)…* | You're using a `/webhook-test/` URL without clicking **Execute workflow** first | Click **Execute workflow**, then send again |
+| *…isn't listening (404)…* | You're using a `/webhook-test/` URL without clicking **Execute workflow** first | Click **Execute workflow** on that workflow, then upload or send again |
 | *…isn't available (404)…* | The production workflow isn't activated | Activate the workflow in n8n |
 | *…returned an error (500)…* | A node in the workflow failed | Open **Executions** in n8n to find the failing node |
 | *…unexpected format…* | The reply wasn't JSON, or had no `response` string | Make sure the Respond to Webhook node returns exactly the JSON shape above |
@@ -180,10 +209,11 @@ contract-review-app-aiclass/
 
 ## Privacy
 
-The PDF preview happens entirely in your browser. When you send a question, the full PDF is uploaded to the webhook you configured. Only point the app at a workflow you trust with your contracts.
+The PDF preview happens entirely in your browser. When you upload a PDF, the full file is sent to the ingestion webhook you configured. Only point the app at workflows you trust with your contracts.
 
 ## Limitations
 
 - PDFs only. Scanned PDFs need OCR in your workflow, because they have no text to extract.
-- Each question is answered on its own. The webhook isn't sent the earlier messages in the chat.
+- Each question is answered on its own. The chat webhook isn't sent the earlier messages in the chat.
+- One contract at a time. The vector store is shared and cleared on every upload, so two people (or two tabs) using the same workflows overwrite each other's contract.
 - Answers are only as good as your workflow's text extraction and prompt. This is a prototype, not legal advice.

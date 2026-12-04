@@ -252,6 +252,35 @@ button { font: inherit; }
 
 .file-size { font-size: 12px; color: var(--muted); }
 
+/* Ingestion status (below the file card) */
+.ingest-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.ingest-status.pending::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: ingest-spin 0.8s linear infinite;
+}
+
+.ingest-status.ready { color: var(--accent); }
+.ingest-status.error { color: var(--danger); }
+.ingest-text { flex: 1 1 auto; }
+.ingest-retry { flex: 0 0 auto; }
+
+@keyframes ingest-spin { to { transform: rotate(360deg); } }
+
 .pdf-frame {
   flex: 1 1 auto;
   width: 100%;
@@ -433,6 +462,8 @@ button { font: inherit; }
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
+
+.chip:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
 
 .chip:hover {
   border-color: var(--accent);

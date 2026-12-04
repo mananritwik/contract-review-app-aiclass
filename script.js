@@ -1,12 +1,25 @@
 (function () {
   "use strict";
 
-  // n8n webhook that receives the contract + question and returns
-  // { response, citation: [], reasoning }.
-  // The webhook URL lives in config.js (not committed). See config.example.js.
+  // Two n8n webhooks:
+  // - INGEST_URL receives the PDF once, right after upload, and indexes it
+  //   into a single shared vector store (cleared on every upload).
+  // - CHAT_URL receives just the typed message and returns
+  //   { response, citation: [], reasoning }.
+  // The URLs live in config.js (not committed). See config.example.js.
   var config = window.CONTRACT_REVIEW_CONFIG || {};
-  var WEBHOOK_URL = typeof config.webhookUrl === "string" ? config.webhookUrl.trim() : "";
-  var HAS_WEBHOOK = /^https?:\/\//.test(WEBHOOK_URL) && WEBHOOK_URL.indexOf("YOUR-") === -1;
+
+  function readUrl(value) {
+    return typeof value === "string" ? value.trim() : "";
+  }
+  function isUsableUrl(url) {
+    return /^https?:\/\//.test(url) && url.indexOf("YOUR-") === -1;
+  }
+
+  var INGEST_URL = readUrl(config.ingestWebhookUrl);
+  var CHAT_URL = readUrl(config.chatWebhookUrl);
+  var HAS_INGEST = isUsableUrl(INGEST_URL);
+  var HAS_CHAT = isUsableUrl(CHAT_URL);
 
   var REQUEST_TIMEOUT_MS = 120000;
   var NOT_FOUND_TEXT = "This information is not mentioned in the contract.";
@@ -23,6 +36,7 @@
   var pdfFrame = document.getElementById("pdfFrame");
   var fileName = document.getElementById("fileName");
   var fileSize = document.getElementById("fileSize");
+  var ingestStatus = document.getElementById("ingestStatus");
 
   var messages = document.getElementById("messages");
   var suggestions = document.getElementById("suggestions");
@@ -35,6 +49,12 @@
   var currentUrl = null;
   var toastTimer = null;
   var waiting = false;
+  // True once the ingestion webhook has indexed the current PDF.
+  // The chat stays disabled until then.
+  var ready = false;
+  // Bumped on every upload or removal, so a slow ingestion response for an
+  // older file can't mark a newer one as ready.
+  var ingestId = 0;
 
   // ---------- Helpers ----------
   function showToast(text) {
@@ -85,6 +105,8 @@
     dropzone.classList.add("hidden");
     viewer.classList.remove("hidden");
     fileActions.classList.remove("hidden");
+
+    ingest(file);
   }
 
   function clearFile() {
@@ -94,9 +116,61 @@
     pdfFrame.removeAttribute("src");
     fileInput.value = "";
 
+    ingestId++;
+    ready = false;
+    setIngestStatus(null);
+    updateChatState();
+
     viewer.classList.add("hidden");
     fileActions.classList.add("hidden");
     dropzone.classList.remove("hidden");
+  }
+
+  // ---------- Ingestion ----------
+  // state: "pending" | "ready" | "error" | null (hidden)
+  function setIngestStatus(state, text) {
+    ingestStatus.className = "ingest-status" + (state ? " " + state : " hidden");
+    ingestStatus.textContent = "";
+    if (!state) return;
+
+    ingestStatus.appendChild(el("span", "ingest-text", text));
+    if (state === "error") {
+      var again = el("button", "btn btn-ghost ingest-retry", "Upload again");
+      again.type = "button";
+      again.addEventListener("click", openPicker);
+      ingestStatus.appendChild(again);
+    }
+  }
+
+  // Sends the PDF to the ingestion webhook. The chat unlocks only on success.
+  function ingest(file) {
+    var id = ++ingestId;
+    ready = false;
+    updateChatState();
+
+    if (!HAS_INGEST) {
+      setIngestStatus("error", "No ingestion webhook set. Add ingestWebhookUrl to config.js (see config.example.js).");
+      return;
+    }
+
+    setIngestStatus("pending", "Indexing contract…");
+
+    var form = new FormData();
+    form.append("data", file, file.name);
+
+    postForm(INGEST_URL, form)
+      .then(function () {
+        if (id !== ingestId) return;
+        ready = true;
+        setIngestStatus("ready", "Indexed · ready for questions");
+        updateChatState();
+        chatInput.focus();
+      })
+      .catch(function (err) {
+        if (id !== ingestId) return;
+        setIngestStatus("error", ingestErrorMessage(err));
+        updateChatState();
+      });
   }
 
   function openPicker() {
@@ -119,6 +193,9 @@
 
   fileInput.addEventListener("change", function () {
     loadFile(fileInput.files[0]);
+    // Reset so picking the same file again (e.g. after a failed ingestion)
+    // still fires "change".
+    fileInput.value = "";
   });
 
   // Drag & drop anywhere on the contract panel
@@ -248,17 +325,15 @@
     };
   }
 
-  function askWebhook(file, message) {
-    var form = new FormData();
-    form.append("file", file, file.name);
-    form.append("message", message);
-
+  // POSTs multipart form-data with a timeout. Resolves with the response body
+  // text, or rejects with Error("http") (with .status) / AbortError / network error.
+  function postForm(url, form) {
     var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     var timer = controller
       ? setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS)
       : null;
 
-    return fetch(WEBHOOK_URL, {
+    return fetch(url, {
       method: "POST",
       body: form,
       signal: controller ? controller.signal : undefined
@@ -270,13 +345,7 @@
             err.status = res.status;
             throw err;
           }
-          var parsed;
-          try {
-            parsed = JSON.parse(body);
-          } catch (e) {
-            throw new Error("bad-shape");
-          }
-          return normalizeResult(parsed);
+          return body;
         });
       })
       .finally(function () {
@@ -284,12 +353,45 @@
       });
   }
 
+  // Sends only the message. The contract is already in the vector store.
+  function askWebhook(message) {
+    var form = new FormData();
+    form.append("message", message);
+
+    return postForm(CHAT_URL, form).then(function (body) {
+      var parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch (e) {
+        throw new Error("bad-shape");
+      }
+      return normalizeResult(parsed);
+    });
+  }
+
+  function ingestErrorMessage(err) {
+    var prefix = "Couldn't index the contract. ";
+    if (err && err.name === "AbortError") {
+      return prefix + "Indexing took too long. Please upload it again.";
+    }
+    if (err && err.message === "http") {
+      if (err.status === 404 && /\/webhook-test\//.test(INGEST_URL)) {
+        return prefix + "The ingestion workflow isn't listening (404). In n8n, click “Execute workflow” on the ingestion workflow, then upload again.";
+      }
+      if (err.status === 404) {
+        return prefix + "The ingestion workflow isn't available (404). Make sure it's activated in n8n, then upload again.";
+      }
+      return prefix + "The ingestion service returned an error (" + err.status + "). Please upload again.";
+    }
+    return prefix + "Check your internet connection, or the webhook's CORS settings in n8n, then upload again.";
+  }
+
   function errorMessage(err) {
     if (err && err.name === "AbortError") {
       return "The contract review took too long to respond. Please try again.";
     }
     if (err && err.message === "http") {
-      if (err.status === 404 && /\/webhook-test\//.test(WEBHOOK_URL)) {
+      if (err.status === 404 && /\/webhook-test\//.test(CHAT_URL)) {
         return "The review service isn't listening (404). In n8n, click “Execute workflow” on the canvas, then send your question again. The test URL only accepts one question per click.";
       }
       if (err.status === 404) {
@@ -308,13 +410,15 @@
     text = text.trim();
     if (!text || waiting) return;
 
-    if (!HAS_WEBHOOK) {
-      showToast("No webhook set. Copy config.example.js to config.js and add your n8n webhook URL.");
+    if (!HAS_CHAT) {
+      showToast("No chat webhook set. Copy config.example.js to config.js and add your n8n webhook URLs.");
       return;
     }
 
-    if (!currentFile) {
-      showToast("Upload a contract first, then ask your question.");
+    if (!ready) {
+      showToast(currentFile
+        ? "The contract is still being indexed. Ask again once it's ready."
+        : "Upload a contract first, then ask your question.");
       return;
     }
 
@@ -327,7 +431,7 @@
     updateSendState();
     var bubble = addTyping();
 
-    askWebhook(currentFile, text)
+    askWebhook(text)
       .then(function (data) {
         renderAnswer(bubble, data);
       })
@@ -347,7 +451,25 @@
   }
 
   function updateSendState() {
-    sendBtn.disabled = waiting || chatInput.value.trim() === "";
+    sendBtn.disabled = waiting || !ready || chatInput.value.trim() === "";
+  }
+
+  // Locks the input and suggestion chips until the current PDF is indexed.
+  function updateChatState() {
+    chatInput.disabled = !ready;
+    if (ready) {
+      chatInput.placeholder = "Ask a question about the contract…";
+    } else if (currentFile && ingestStatus.classList.contains("error")) {
+      chatInput.placeholder = "Upload the contract again to start asking questions";
+    } else if (currentFile) {
+      chatInput.placeholder = "Waiting for the contract to be indexed…";
+    } else {
+      chatInput.placeholder = "Upload a contract to start asking questions";
+    }
+    Array.prototype.forEach.call(suggestions.querySelectorAll(".chip"), function (chip) {
+      chip.disabled = !ready;
+    });
+    updateSendState();
   }
 
   chatForm.addEventListener("submit", function (e) {
@@ -369,6 +491,8 @@
 
   suggestions.addEventListener("click", function (e) {
     var chip = e.target.closest(".chip");
-    if (chip) send(chip.textContent);
+    if (chip && !chip.disabled) send(chip.textContent);
   });
+
+  updateChatState();
 })();

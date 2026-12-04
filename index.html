@@ -41,7 +41,7 @@
         <h3 class="dropzone-title">Upload a contract</h3>
         <p class="dropzone-text">Drag and drop a PDF here, or</p>
         <button type="button" id="browseBtn" class="btn btn-primary">Browse files</button>
-        <p class="dropzone-hint">PDF only · Sent to the review service when you ask a question</p>
+        <p class="dropzone-hint">PDF only · Indexed by the review service as soon as you upload</p>
       </div>
 
       <!-- Loaded state -->
@@ -53,6 +53,7 @@
             <span id="fileSize" class="file-size"></span>
           </div>
         </div>
+        <div id="ingestStatus" class="ingest-status hidden" role="status" aria-live="polite"></div>
         <iframe id="pdfFrame" class="pdf-frame" title="Contract PDF"></iframe>
       </div>
     </section>
@@ -83,8 +84,9 @@
           id="chatInput"
           class="composer-input"
           rows="1"
-          placeholder="Ask a question about the contract…"
+          placeholder="Upload a contract to start asking questions"
           aria-label="Message"
+          disabled
         ></textarea>
         <button type="submit" id="sendBtn" class="send-btn" aria-label="Send" disabled>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
