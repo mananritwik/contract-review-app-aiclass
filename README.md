@@ -171,7 +171,8 @@ Other settings are at the top of `script.js`:
 ```
 contract-review-app-aiclass/
 ├── index.html           # Layout: contract panel + chat panel
-├── style.css            # Design tokens, light/dark themes, responsive layout
+├── style.css            # Styles built only from design tokens; light/dark, responsive
+├── DESIGN-SYSTEM.md     # Palette, type scale, 4px spacing grid, radius rules
 ├── script.js            # Upload + ingestion, chat rendering, webhook calls, error handling
 ├── config.example.js    # Template; copy to config.js
 ├── config.js            # Your webhook URLs (git-ignored, create it yourself)
