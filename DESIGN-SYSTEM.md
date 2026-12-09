@@ -27,6 +27,8 @@ The tokens and rules behind `style.css`. Navy carries structure and actions; ora
 | `--muted` | `#52627a` | Secondary text (6.2:1 on white) |
 | `--danger` | `#b42318` | Errors |
 | `--success` | `#15803d` | Status dot |
+| `--success-soft` | `#ecfdf3` | Success icon fill (feedback sent) |
+| `--overlay` | `rgba(11, 31, 58, 0.45)` | Modal backdrop |
 
 Dark theme (`prefers-color-scheme: dark`) remaps the same semantic tokens: navy surfaces (`#0a1628` / `#0f1f38`), primary `#2d5aa3`, orange `#f6a15a`, ink `#e6ecf5`, muted `#95a5bd`. Every text pair passes WCAG AA (4.5:1) in both themes; every focus ring and border accent passes 3:1.
 
@@ -85,5 +87,14 @@ Rules: a nested element never has a larger radius than its container; pick by ro
 | `--border-width-thick` | 2px (dashed dropzone, spinner, focus ring) |
 | `--border-width-accent` | 4px (citation left rule) |
 | `--shadow-1` | Panels: soft 1px + 4px navy-tinted shadow |
+| `--shadow-2` | Modals: 12px 32px navy-tinted shadow |
 | `--duration-fast` | 150ms (hover, focus) |
 | `--duration-base` | 200ms (toast, message entrance) |
+
+## Forms and modal (Feedback)
+
+- **Modal:** native `<dialog>`, `--modal-width` (520px), `--radius-lg`, `--shadow-2`, `--overlay` backdrop. Header matches panel headers (56px, serif title). Esc, the X and the backdrop close it, except while a submission is in flight.
+- **Inputs:** 40px min height, `--border-strong`, `--radius-md`; focus uses the composer treatment (orange border + `--accent-soft` ring). Invalid: `--danger` border and a 12px error line under the field. 16px text under 560px so iOS doesn't zoom.
+- **Rating:** five native radios styled as 40px segments (48px on phones); selected = `--primary` fill.
+- **Buttons:** new `.btn-secondary` (outlined, used for the navbar Feedback button). Primary shows a spinner and "Sending…" while busy.
+- **Form error:** `--danger-soft` banner with `--danger-border` above the fields.

@@ -23,6 +23,7 @@ The front end is plain HTML, CSS and JavaScript. It has no frameworks, no `npm` 
 - **Error messages.** These cover timeouts, an inactive webhook, server errors and badly formatted replies. If indexing fails, the app says why and lets you upload again.
 - **Light and dark mode.** The app follows your system setting.
 - **Phone layout.** On narrow screens the two panels stack.
+- **Feedback form.** The Feedback button in the top bar opens a modal (rating 1 to 5, comment, optional name and email) with validation, loading, success and error states. It currently submits to a mock handler in `feedback.js` (no backend yet); add `?feedback=fail` to the URL to test the error state.
 
 ## Quick start
 

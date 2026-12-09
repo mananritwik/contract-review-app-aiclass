@@ -1,0 +1,243 @@
+(function () {
+  "use strict";
+
+  // Feedback form: frontend only.
+  // submitFeedback() is a temporary mock so the whole flow (validation,
+  // loading, success, error) can be tested before Supabase is wired in.
+  // To test the error state, open the app with ?feedback=fail in the URL.
+  // This file is independent of script.js and never touches the n8n webhooks.
+
+  var MOCK_DELAY_MS = 1200;
+  var COMMENT_MAX = 2000;
+  var EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+  function submitFeedback(payload) {
+    var shouldFail = /[?&]feedback=fail\b/.test(window.location.search);
+    return new Promise(function (resolve, reject) {
+      setTimeout(function () {
+        if (shouldFail) {
+          reject(new Error("We couldn't send your feedback. Check your connection and try again."));
+          return;
+        }
+        // Replace with the Supabase insert in the next step.
+        console.info("[feedback mock] submitted", payload);
+        resolve({ ok: true });
+      }, MOCK_DELAY_MS);
+    });
+  }
+
+  // ---------- Elements ----------
+  var openBtn = document.getElementById("feedbackBtn");
+  var dialog = document.getElementById("feedbackDialog");
+  var form = document.getElementById("feedbackForm");
+  var success = document.getElementById("feedbackSuccess");
+  var againBtn = document.getElementById("feedbackAgain");
+  var submitBtn = document.getElementById("feedbackSubmit");
+  var submitLabel = document.getElementById("feedbackSubmitLabel");
+  var spinner = submitBtn.querySelector(".btn-spinner");
+  var formError = document.getElementById("feedbackError");
+  var formErrorText = document.getElementById("feedbackErrorText");
+
+  var ratingField = document.getElementById("ratingField");
+  var ratingInputs = form.querySelectorAll('input[name="rating"]');
+  var ratingError = document.getElementById("ratingError");
+  var comment = document.getElementById("feedbackComment");
+  var commentError = document.getElementById("commentError");
+  var commentMeta = document.getElementById("commentMeta");
+  var nameInput = document.getElementById("feedbackName");
+  var email = document.getElementById("feedbackEmail");
+  var emailError = document.getElementById("emailError");
+
+  var submitting = false;
+  // Errors show only after the first submit attempt (or blur), then update live.
+  var attempted = false;
+
+  if (!dialog || typeof dialog.showModal !== "function") {
+    // Very old browsers without <dialog>: hide the entry point rather than break.
+    if (openBtn) openBtn.hidden = true;
+    return;
+  }
+
+  // ---------- Validation ----------
+  function selectedRating() {
+    for (var i = 0; i < ratingInputs.length; i++) {
+      if (ratingInputs[i].checked) return Number(ratingInputs[i].value);
+    }
+    return null;
+  }
+
+  function setFieldError(target, errorNode, message) {
+    errorNode.textContent = message || "";
+    if (message) target.setAttribute("aria-invalid", "true");
+    else target.removeAttribute("aria-invalid");
+  }
+
+  function validate() {
+    var errors = {};
+    var rating = selectedRating();
+    if (!(rating >= 1 && rating <= 5)) errors.rating = "Choose a rating from 1 to 5.";
+
+    var text = comment.value.trim();
+    if (!text) errors.comment = "Please enter your feedback.";
+    else if (text.length > COMMENT_MAX) errors.comment = "Keep feedback under " + COMMENT_MAX + " characters.";
+
+    var mail = email.value.trim();
+    if (mail && !EMAIL_PATTERN.test(mail)) errors.email = "Enter a valid email, or leave it blank.";
+
+    return errors;
+  }
+
+  function showErrors(errors) {
+    setFieldError(ratingField, ratingError, errors.rating);
+    setFieldError(comment, commentError, errors.comment);
+    setFieldError(email, emailError, errors.email);
+  }
+
+  function focusFirstInvalid(errors) {
+    if (errors.rating) (form.querySelector('input[name="rating"]:checked') || ratingInputs[0]).focus();
+    else if (errors.comment) comment.focus();
+    else if (errors.email) email.focus();
+  }
+
+  function updateCount() {
+    commentMeta.textContent = comment.value.length + " / " + COMMENT_MAX;
+  }
+
+  // ---------- States ----------
+  function setSubmitting(on) {
+    submitting = on;
+    form.setAttribute("aria-busy", on ? "true" : "false");
+    submitBtn.disabled = on;
+    spinner.classList.toggle("hidden", !on);
+    submitLabel.textContent = on ? "Sending…" : "Submit feedback";
+    Array.prototype.forEach.call(form.elements, function (field) {
+      if (field !== submitBtn && field.tagName !== "FIELDSET") field.disabled = on;
+    });
+  }
+
+  function showFormError(message) {
+    formErrorText.textContent = message;
+    formError.classList.remove("hidden");
+  }
+
+  function hideFormError() {
+    formError.classList.add("hidden");
+    formErrorText.textContent = "";
+  }
+
+  function resetForm() {
+    form.reset();
+    attempted = false;
+    showErrors({});
+    hideFormError();
+    updateCount();
+    setSubmitting(false);
+    form.classList.remove("hidden");
+    success.classList.add("hidden");
+  }
+
+  function showSuccess() {
+    form.classList.add("hidden");
+    success.classList.remove("hidden");
+    success.querySelector(".btn-primary").focus();
+  }
+
+  // ---------- Open / close ----------
+  function open() {
+    // Start fresh unless the user left a draft (and no success screen is showing).
+    if (!success.classList.contains("hidden")) resetForm();
+    dialog.showModal();
+    (form.querySelector('input[name="rating"]:checked') || ratingInputs[0]).focus();
+  }
+
+  function close() {
+    if (submitting) return; // don't lose an in-flight submission
+    dialog.close();
+  }
+
+  openBtn.addEventListener("click", open);
+
+  Array.prototype.forEach.call(dialog.querySelectorAll("[data-feedback-close]"), function (btn) {
+    btn.addEventListener("click", close);
+  });
+
+  // Esc fires "cancel": block it while sending.
+  dialog.addEventListener("cancel", function (e) {
+    if (submitting) e.preventDefault();
+  });
+
+  // Click on the backdrop closes the dialog.
+  dialog.addEventListener("click", function (e) {
+    if (e.target === dialog) close();
+  });
+
+  dialog.addEventListener("close", function () {
+    // After a successful send, the next open starts clean.
+    if (!success.classList.contains("hidden")) resetForm();
+    openBtn.focus();
+  });
+
+  againBtn.addEventListener("click", function () {
+    resetForm();
+    ratingInputs[0].focus();
+  });
+
+  // ---------- Live validation ----------
+  function revalidate() {
+    if (attempted) showErrors(validate());
+  }
+
+  Array.prototype.forEach.call(ratingInputs, function (input) {
+    input.addEventListener("change", function () {
+      if (attempted || ratingError.textContent) showErrors(validate());
+    });
+  });
+
+  comment.addEventListener("input", function () {
+    updateCount();
+    revalidate();
+  });
+
+  email.addEventListener("input", revalidate);
+  email.addEventListener("blur", function () {
+    // Flag a bad email as soon as the user leaves the field.
+    var errors = validate();
+    setFieldError(email, emailError, errors.email);
+  });
+
+  // ---------- Submit ----------
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (submitting) return; // duplicate-submit guard (also covers Enter key)
+
+    attempted = true;
+    hideFormError();
+    var errors = validate();
+    showErrors(errors);
+    if (Object.keys(errors).length) {
+      focusFirstInvalid(errors);
+      return;
+    }
+
+    var payload = {
+      rating: selectedRating(),
+      comment: comment.value.trim(),
+      name: nameInput.value.trim() || null,
+      email: email.value.trim() || null
+    };
+
+    setSubmitting(true);
+    submitFeedback(payload)
+      .then(function () {
+        setSubmitting(false);
+        showSuccess();
+      })
+      .catch(function (err) {
+        setSubmitting(false);
+        showFormError((err && err.message) || "Something went wrong. Please try again.");
+        submitBtn.focus();
+      });
+  });
+
+  updateCount();
+})();
