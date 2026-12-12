@@ -1,29 +1,25 @@
 (function () {
   "use strict";
 
-  // Feedback form: frontend only.
-  // submitFeedback() is a temporary mock so the whole flow (validation,
-  // loading, success, error) can be tested before Supabase is wired in.
-  // To test the error state, open the app with ?feedback=fail in the URL.
-  // This file is independent of script.js and never touches the n8n webhooks.
+  // Feedback form. Submits to the Supabase `feedback` table through db.js
+  // (publishable key + insert-only RLS policy). Input is validated here first;
+  // the table's CHECK constraints reject anything that slips past.
 
-  var MOCK_DELAY_MS = 1200;
   var COMMENT_MAX = 2000;
+  var NAME_MAX = 100;
+  var EMAIL_MAX = 254;
   var EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
   function submitFeedback(payload) {
-    var shouldFail = /[?&]feedback=fail\b/.test(window.location.search);
-    return new Promise(function (resolve, reject) {
-      setTimeout(function () {
-        if (shouldFail) {
-          reject(new Error("We couldn't send your feedback. Check your connection and try again."));
-          return;
-        }
-        // Replace with the Supabase insert in the next step.
-        console.info("[feedback mock] submitted", payload);
-        resolve({ ok: true });
-      }, MOCK_DELAY_MS);
-    });
+    var db = window.ContractReviewDB;
+    if (!db) return Promise.reject(new Error("unavailable"));
+    return db.insertFeedback(payload);
+  }
+
+  function friendlySubmitError(err) {
+    // Don't show raw database messages to the user; log them for debugging.
+    console.warn("[feedback] submit failed:", err && err.message);
+    return "We couldn't send your feedback. Check your connection and try again.";
   }
 
   // ---------- Elements ----------
@@ -45,6 +41,7 @@
   var commentError = document.getElementById("commentError");
   var commentMeta = document.getElementById("commentMeta");
   var nameInput = document.getElementById("feedbackName");
+  var nameError = document.getElementById("nameError");
   var email = document.getElementById("feedbackEmail");
   var emailError = document.getElementById("emailError");
 
@@ -81,8 +78,10 @@
     if (!text) errors.comment = "Please enter your feedback.";
     else if (text.length > COMMENT_MAX) errors.comment = "Keep feedback under " + COMMENT_MAX + " characters.";
 
+    if (nameInput.value.trim().length > NAME_MAX) errors.name = "Keep your name under " + NAME_MAX + " characters.";
+
     var mail = email.value.trim();
-    if (mail && !EMAIL_PATTERN.test(mail)) errors.email = "Enter a valid email, or leave it blank.";
+    if (mail && (mail.length > EMAIL_MAX || !EMAIL_PATTERN.test(mail))) errors.email = "Enter a valid email, or leave it blank.";
 
     return errors;
   }
@@ -90,12 +89,14 @@
   function showErrors(errors) {
     setFieldError(ratingField, ratingError, errors.rating);
     setFieldError(comment, commentError, errors.comment);
+    setFieldError(nameInput, nameError, errors.name);
     setFieldError(email, emailError, errors.email);
   }
 
   function focusFirstInvalid(errors) {
     if (errors.rating) (form.querySelector('input[name="rating"]:checked') || ratingInputs[0]).focus();
     else if (errors.comment) comment.focus();
+    else if (errors.name) nameInput.focus();
     else if (errors.email) email.focus();
   }
 
@@ -221,7 +222,7 @@
 
     var payload = {
       rating: selectedRating(),
-      comment: comment.value.trim(),
+      feedback: comment.value.trim(),
       name: nameInput.value.trim() || null,
       email: email.value.trim() || null
     };
@@ -234,7 +235,7 @@
       })
       .catch(function (err) {
         setSubmitting(false);
-        showFormError((err && err.message) || "Something went wrong. Please try again.");
+        showFormError(friendlySubmitError(err));
         submitBtn.focus();
       });
   });

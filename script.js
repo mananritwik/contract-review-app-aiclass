@@ -106,6 +106,11 @@
     viewer.classList.remove("hidden");
     fileActions.classList.remove("hidden");
 
+    // Each contract has its own thread: start fresh, then bring back any
+    // earlier conversation saved for a contract with this name.
+    resetThread();
+    restoreHistory(currentContractName());
+
     ingest(file);
   }
 
@@ -226,7 +231,9 @@
   window.addEventListener("drop", function (e) { e.preventDefault(); });
 
   // ---------- Chat rendering ----------
-  function addRow(role) {
+  // container defaults to the live thread; the history panel passes its own.
+  function addRow(role, container) {
+    var target = container || messages;
     var row = el("div", "message " + role);
     if (role === "assistant") {
       var avatar = el("div", "avatar", "AI");
@@ -235,8 +242,8 @@
     }
     var bubble = el("div", "bubble");
     row.appendChild(bubble);
-    messages.appendChild(row);
-    scrollToBottom();
+    target.appendChild(row);
+    if (target === messages) scrollToBottom();
     return bubble;
   }
 
@@ -431,9 +438,13 @@
     updateSendState();
     var bubble = addTyping();
 
+    // Captured now, so a Replace mid-request can't file the answer under another contract.
+    var contractName = currentContractName();
+
     askWebhook(text)
       .then(function (data) {
         renderAnswer(bubble, data);
+        saveTurn(contractName, text, data);
       })
       .catch(function (err) {
         renderError(bubble, errorMessage(err));
@@ -493,6 +504,108 @@
     var chip = e.target.closest(".chip");
     if (chip && !chip.disabled) send(chip.textContent);
   });
+
+
+  // ---------- Supabase: saving and restoring chats ----------
+  // Lives outside the webhook code above: none of it changes what is sent to n8n.
+  var db = window.ContractReviewDB || null;
+  var restoreId = 0;
+  var welcomeRow = messages.querySelector(".message");
+
+  function currentContractName() {
+    return db ? db.contractNameFromFile(currentFile && currentFile.name)
+      : ((currentFile && currentFile.name) || "Untitled contract");
+  }
+
+  // Fire-and-forget. Runs after the answer is on screen; a failure is only logged.
+  // Saves go through a queue so rows reach the database (and get created_at)
+  // in the order the questions were asked, even if one request is slow.
+  var saveQueue = Promise.resolve();
+
+  function saveTurn(contractName, question, data) {
+    if (!db) return;
+    var row = {
+      contract_name: contractName,
+      question: question,
+      response: data.response,
+      citation: data.citation,
+      reasoning: data.reasoning
+    };
+    saveQueue = saveQueue.then(function () {
+      return db.saveChatMessage(row).then(function () {
+        document.dispatchEvent(new CustomEvent("chat-saved", { detail: { contract_name: contractName } }));
+      });
+    }).catch(function (err) {
+      console.warn("[chat history] save failed:", err && err.message);
+    });
+  }
+
+  // One saved row -> a question bubble and an answer bubble, exactly like a live turn.
+  function renderSavedTurn(container, row) {
+    addRow("user", container).textContent = row.question;
+    renderAnswer(addRow("assistant", container), {
+      response: row.response || "",
+      citation: Array.isArray(row.citation) ? row.citation : [],
+      reasoning: row.reasoning || ""
+    });
+  }
+
+  function resetThread() {
+    restoreId++;
+    Array.prototype.slice.call(messages.children).forEach(function (child) {
+      if (child !== welcomeRow) messages.removeChild(child);
+    });
+    suggestions.classList.remove("hidden");
+  }
+
+  // Earlier turns go in a block right after the welcome message, so they stay
+  // above any new questions even if the fetch finishes late.
+  function restoreHistory(contractName) {
+    if (!db || !db.isConfigured()) return;
+    var id = ++restoreId;
+    var block = el("div", "restored");
+    var status = el("div", "restored-status", "Loading earlier conversation…");
+    status.setAttribute("role", "status");
+    block.appendChild(status);
+    welcomeRow.insertAdjacentElement("afterend", block);
+
+    db.fetchConversation(contractName)
+      .then(function (rows) {
+        if (id !== restoreId) return;
+        if (!rows.length) {
+          block.remove();
+          return;
+        }
+        block.textContent = "";
+        var label = rows.length + (rows.length === 1 ? " earlier question" : " earlier questions");
+        if (rows.length >= db.CONVERSATION_LIMIT) label = "Latest " + rows.length + " earlier questions";
+        block.appendChild(el("div", "thread-divider", label));
+        rows.forEach(function (row) { renderSavedTurn(block, row); });
+        block.appendChild(el("div", "thread-divider", "New questions"));
+        suggestions.classList.add("hidden");
+        scrollToBottom();
+      })
+      .catch(function (err) {
+        if (id !== restoreId) return;
+        console.warn("[chat history] restore failed:", err && err.message);
+        status.textContent = "";
+        status.appendChild(el("span", null, "Couldn't load the earlier conversation for this contract."));
+        var retry = el("button", "btn btn-ghost", "Retry");
+        retry.type = "button";
+        retry.addEventListener("click", function () {
+          block.remove();
+          restoreHistory(contractName);
+        });
+        status.appendChild(retry);
+        status.classList.add("error");
+      });
+  }
+
+  // Used by history.js to render a saved conversation with the same components.
+  window.ContractReviewChat = {
+    renderSavedTurn: renderSavedTurn,
+    currentContractName: function () { return currentFile ? currentContractName() : null; }
+  };
 
   updateChatState();
 })();

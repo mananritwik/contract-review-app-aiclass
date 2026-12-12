@@ -98,3 +98,12 @@ Rules: a nested element never has a larger radius than its container; pick by ro
 - **Rating:** five native radios styled as 40px segments (48px on phones); selected = `--primary` fill.
 - **Buttons:** new `.btn-secondary` (outlined, used for the navbar Feedback button). Primary shows a spinner and "Sending…" while busy.
 - **Form error:** `--danger-soft` banner with `--danger-border` above the fields.
+
+## Chat history
+
+- **Modal:** the Feedback modal pattern at `--modal-width-wide` (720px). A back icon button appears beside the title in a conversation.
+- **Contract rows:** full-width ghost buttons. The 40px `PDF` file tile, name (medium, truncated), a 12px muted meta line (questions · last message), an optional orange `badge` ("Open now") and a chevron.
+- **Conversation:** rendered with the live chat's own `.message` and `.bubble` components, so saved turns look identical to live ones.
+- **States:** loading uses skeleton rows (`--surface-2`, pulsing; static when reduced motion is on); empty and error reuse the dropzone's 56px icon tile, with a danger tint for errors and a primary "Try again" button.
+- **Restored conversation in the live thread:** uppercase 12px dividers ("3 earlier questions", "New questions") with `--border` rules on both sides.
+- **Phones:** the top bar's Chat history and Feedback buttons become icon-only (each keeps its `aria-label`).

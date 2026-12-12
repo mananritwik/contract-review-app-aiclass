@@ -10,7 +10,7 @@ Upload a contract on the left, ask a question on the right, and the app returns:
 
 If the contract doesn't cover the question, the app says so instead of guessing.
 
-The front end is plain HTML, CSS and JavaScript. It has no frameworks, no `npm` and no build step. The AI work happens in two [n8n](https://n8n.io) workflows that the app calls through webhooks: one indexes the contract when you upload it, the other answers each question.
+The front end is plain HTML, CSS and JavaScript. It has no frameworks, no `npm` and no build step. The AI work happens in two [n8n](https://n8n.io) workflows that the app calls through webhooks: one indexes the contract when you upload it, the other answers each question. Feedback and chat history are stored in [Supabase](https://supabase.com).
 
 ---
 
@@ -23,7 +23,9 @@ The front end is plain HTML, CSS and JavaScript. It has no frameworks, no `npm` 
 - **Error messages.** These cover timeouts, an inactive webhook, server errors and badly formatted replies. If indexing fails, the app says why and lets you upload again.
 - **Light and dark mode.** The app follows your system setting.
 - **Phone layout.** On narrow screens the two panels stack.
-- **Feedback form.** The Feedback button in the top bar opens a modal (rating 1 to 5, comment, optional name and email) with validation, loading, success and error states. It currently submits to a mock handler in `feedback.js` (no backend yet); add `?feedback=fail` to the URL to test the error state.
+- **Feedback form.** The Feedback button in the top bar opens a modal (rating 1 to 5, comment, optional name and email) with validation, loading, success and error states. Submissions go to the Supabase `feedback` table.
+- **Saved chats.** Every answered question is saved to Supabase with its contract name, citations and reasoning. Saving runs after the answer is shown; if it fails, the chat carries on and the error is only logged to the console.
+- **Chat history.** The **Chat history** button lists every contract with saved questions (name, number of questions, time of the last message, most recent first). Open one to read its full Q&A. Uploading a contract with the same file name brings its earlier conversation back into the chat, so history survives a reload.
 
 ## Quick start
 
@@ -35,14 +37,18 @@ cd contract-review-app-aiclass
 cp config.example.js config.js
 ```
 
-Open `config.js` and paste in your two webhook URLs:
+Open `config.js` and paste in your two webhook URLs and your Supabase project URL and **publishable** key:
 
 ```js
 window.CONTRACT_REVIEW_CONFIG = {
   ingestWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-INGEST-WEBHOOK-ID",
-  chatWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-CHAT-WEBHOOK-ID"
+  chatWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-CHAT-WEBHOOK-ID",
+  supabaseUrl: "https://YOUR-PROJECT-REF.supabase.co",
+  supabaseAnonKey: "sb_publishable_YOUR-PUBLISHABLE-KEY"
 };
 ```
+
+Create the tables by running [`supabase/migrations/20261209044500_create_feedback_and_chat_messages.sql`](supabase/migrations/20261209044500_create_feedback_and_chat_messages.sql) in the Supabase SQL editor (or `supabase db push`). See [Supabase](#supabase).
 
 Serve the folder and open it in a browser:
 
@@ -159,6 +165,10 @@ All settings live in `config.js`, which git ignores so your webhook URLs are nev
 |---|---|---|
 | `ingestWebhookUrl` | Yes | Full URL of the ingestion webhook (receives the PDF on upload) |
 | `chatWebhookUrl` | Yes | Full URL of the chat webhook (receives each question) |
+| `supabaseUrl` | For feedback and history | `https://<project-ref>.supabase.co` |
+| `supabaseAnonKey` | For feedback and history | The project's **publishable** key (`sb_publishable_…`) or legacy anon key. Never a service-role or secret key |
+
+Without the Supabase keys the chat still works; feedback shows an error and history stays empty.
 
 Other settings are at the top of `script.js`:
 
@@ -167,6 +177,23 @@ Other settings are at the top of `script.js`:
 | `REQUEST_TIMEOUT_MS` | `120000` | How long to wait for either webhook before giving up (2 minutes) |
 | `NOT_FOUND_TEXT` | `"This information is not mentioned in the contract."` | The reply that gets the muted "not found" style |
 
+## Supabase
+
+Two tables and one view, created by the migration in `supabase/migrations/`. The app has no login, so the browser uses the publishable (anon) key and Row Level Security decides what it may do:
+
+| Object | Columns | Public (anon) access |
+|---|---|---|
+| `feedback` | `id`, `rating` (1 to 5), `feedback`, `name`, `email`, `created_at` | **Insert only.** No read, update or delete |
+| `chat_messages` | `id`, `contract_name`, `question`, `response`, `citation` (text[], nullable), `reasoning` (nullable), `created_at` | **Insert and read.** No update or delete |
+| `chat_history_summary` (view) | `contract_name`, `question_count`, `last_message_at` | Read. A `security_invoker` view, so it obeys `chat_messages`' policies |
+
+- An index on `chat_messages (contract_name, created_at)` keeps history lookups fast.
+- CHECK constraints repeat the form's validation (rating range, required text, email format, length limits), so bad data is rejected even if someone skips the UI.
+- The contract name is the uploaded file's name without the extension, trimmed (`Master Services Agreement.pdf` becomes `Master Services Agreement`), or `Untitled contract`.
+- The app loads the latest 200 messages per contract and the 100 most recent contracts.
+
+The client library is `@supabase/supabase-js` 2.49.4, loaded from jsDelivr with a Subresource Integrity hash. All database calls are in `db.js`.
+
 ## Project structure
 
 ```
@@ -174,9 +201,13 @@ contract-review-app-aiclass/
 ├── index.html           # Layout: contract panel + chat panel
 ├── style.css            # Styles built only from design tokens; light/dark, responsive
 ├── DESIGN-SYSTEM.md     # Palette, type scale, 4px spacing grid, radius rules
-├── script.js            # Upload + ingestion, chat rendering, webhook calls, error handling
+├── script.js            # Upload + ingestion, chat rendering, webhook calls, error handling, chat saving/restore
+├── db.js                # Supabase client and every database call (feedback, chat_messages)
+├── feedback.js          # Feedback modal: validation, states, submit
+├── history.js           # Chat history modal: contract list and saved conversations
+├── supabase/migrations/ # SQL for the tables, index, RLS policies and history view
 ├── config.example.js    # Template; copy to config.js
-├── config.js            # Your webhook URLs (git-ignored, create it yourself)
+├── config.js            # Your webhook URLs and Supabase keys (git-ignored, create it yourself)
 ├── sample-contract.pdf  # Fictional contract for testing
 └── README.md
 ```
@@ -208,14 +239,20 @@ contract-review-app-aiclass/
 | *…returned an error (500)…* | A node in the workflow failed | Open **Executions** in n8n to find the failing node |
 | *…unexpected format…* | The reply wasn't JSON, or had no `response` string | Make sure the Respond to Webhook node returns exactly the JSON shape above |
 | *…took too long…* | The workflow ran for more than 2 minutes | Speed up the workflow or raise `REQUEST_TIMEOUT_MS` |
+| *We couldn't send your feedback…* | Supabase keys missing from `config.js`, or no network | Check `supabaseUrl` and `supabaseAnonKey`; the browser console has the underlying error |
+| *Couldn't load chat history* | Same as above | Same as above, then click **Try again** |
+| Chats aren't appearing in history | Saves fail silently by design | Look for `[chat history] save failed` in the browser console |
 
 ## Privacy
 
 The PDF preview happens entirely in your browser. When you upload a PDF, the full file is sent to the ingestion webhook you configured. Only point the app at workflows you trust with your contracts.
 
+Questions, answers, citations and contract names are saved to Supabase, and **anyone with the publishable key can read them** (there is no login). The key ships in the page, so treat saved chats as visible to anyone who can open the app. Feedback is write-only for the public; read it in the Supabase dashboard.
+
 ## Limitations
 
 - PDFs only. Scanned PDFs need OCR in your workflow, because they have no text to extract.
+- Chat history is shared by everyone using the app and grouped only by contract name, so two different files with the same name share one history.
 - Each question is answered on its own. The chat webhook isn't sent the earlier messages in the chat.
 - One contract at a time. The vector store is shared and cleared on every upload, so two people (or two tabs) using the same workflows overwrite each other's contract.
 - Answers are only as good as your workflow's text extraction and prompt. This is a prototype, not legal advice.
