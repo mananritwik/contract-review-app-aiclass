@@ -7,7 +7,7 @@
   // - CHAT_URL receives just the typed message and returns
   //   { response, citation: [], reasoning }.
   // The URLs live in config.js (not committed). See config.example.js.
-  var config = window.CONTRACT_REVIEW_CONFIG || {};
+  var config = window.APP_CONFIG || {};
 
   function readUrl(value) {
     return typeof value === "string" ? value.trim() : "";

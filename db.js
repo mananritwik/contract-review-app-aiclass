@@ -9,7 +9,7 @@
   //   chat_history_summary (view over chat_messages, obeys its RLS)  select
   // All functions return Promises and reject with an Error on failure.
 
-  var config = window.CONTRACT_REVIEW_CONFIG || {};
+  var config = window.APP_CONFIG || {};
   var url = typeof config.supabaseUrl === "string" ? config.supabaseUrl.trim() : "";
   var key = typeof config.supabaseAnonKey === "string" ? config.supabaseAnonKey.trim() : "";
 

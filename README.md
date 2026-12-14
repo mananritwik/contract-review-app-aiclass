@@ -40,13 +40,15 @@ cp config.example.js config.js
 Open `config.js` and paste in your two webhook URLs and your Supabase project URL and **publishable** key:
 
 ```js
-window.CONTRACT_REVIEW_CONFIG = {
+window.APP_CONFIG = {
   ingestWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-INGEST-WEBHOOK-ID",
   chatWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-CHAT-WEBHOOK-ID",
   supabaseUrl: "https://YOUR-PROJECT-REF.supabase.co",
   supabaseAnonKey: "sb_publishable_YOUR-PUBLISHABLE-KEY"
 };
 ```
+
+The app runs in the browser with no build step, so it can't read a `.env` file; `config.js` is what it loads. You can keep a `.env` with the same values as a personal reference copy. Both files are git-ignored.
 
 Create the tables by running [`supabase/migrations/20261209044500_create_feedback_and_chat_messages.sql`](supabase/migrations/20261209044500_create_feedback_and_chat_messages.sql) in the Supabase SQL editor (or `supabase db push`). See [Supabase](#supabase).
 

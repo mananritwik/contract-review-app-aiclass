@@ -1,2 +1,7 @@
+# Local secrets and settings: never commit
+.env
+.env.*
 config.js
+
+# macOS
 .DS_Store
