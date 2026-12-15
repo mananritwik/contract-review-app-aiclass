@@ -26,6 +26,7 @@ The front end is plain HTML, CSS and JavaScript. It has no frameworks, no `npm` 
 - **Feedback form.** The Feedback button in the top bar opens a modal (rating 1 to 5, comment, optional name and email) with validation, loading, success and error states. Submissions go to the Supabase `feedback` table.
 - **Saved chats.** Every answered question is saved to Supabase with its contract name, citations and reasoning. Saving runs after the answer is shown; if it fails, the chat carries on and the error is only logged to the console.
 - **Chat history.** The **Chat history** button lists every contract with saved questions (name, number of questions, time of the last message, most recent first). Open one to read its full Q&A. Uploading a contract with the same file name brings its earlier conversation back into the chat, so history survives a reload.
+- **Download Responses.** The **Download Responses** button in the chat panel header opens a dialog that shows how many responses are saved and offers **Last 5**, **Last 10**, **Last 20** or **All**. Presets larger than the saved count are disabled. Picking one downloads those responses from `chat_messages` as `config.json`, oldest question first. If nothing is saved, the dialog says so instead of downloading an empty file; if the database request fails, it shows an error and saves no file. See [Exported file](#exported-file).
 
 ## Quick start
 
@@ -193,8 +194,26 @@ Two tables and one view, created by the migration in `supabase/migrations/`. The
 - CHECK constraints repeat the form's validation (rating range, required text, email format, length limits), so bad data is rejected even if someone skips the UI.
 - The contract name is the uploaded file's name without the extension, trimmed (`Master Services Agreement.pdf` becomes `Master Services Agreement`), or `Untitled contract`.
 - The app loads the latest 200 messages per contract and the 100 most recent contracts.
+- **Download Responses** reads `chat_messages` with the same publishable key and read policy as Chat history. It counts the rows first (a head-only request), then fetches the newest N, 1,000 rows per request for **All**. It needs no extra table, policy or key.
 
 The client library is `@supabase/supabase-js` 2.49.4, loaded from jsDelivr with a Subresource Integrity hash. All database calls are in `db.js`.
+
+### Exported file
+
+`config.json` is a JSON array covering every contract, not only the one that's open, in the order the questions were asked. Each entry has exactly four fields; `id`, `contract_name` and `created_at` are left out:
+
+```json
+[
+  {
+    "question": "What is the effective date?",
+    "response": "April 1, 2023",
+    "citation": ["Section 4.1 - Term and Effective Date"],
+    "reasoning": "The effective date is stated explicitly in the retrieved clause."
+  }
+]
+```
+
+`citation` is always an array (`[]` when the answer had none) and `reasoning` is always a string (`""` when empty).
 
 ## Project structure
 
@@ -207,6 +226,7 @@ contract-review-app-aiclass/
 ├── db.js                # Supabase client and every database call (feedback, chat_messages)
 ├── feedback.js          # Feedback modal: validation, states, submit
 ├── history.js           # Chat history modal: contract list and saved conversations
+├── download.js          # Download Responses modal: count, presets, config.json export
 ├── supabase/migrations/ # SQL for the tables, index, RLS policies and history view
 ├── config.example.js    # Template; copy to config.js
 ├── config.js            # Your webhook URLs and Supabase keys (git-ignored, create it yourself)
@@ -243,13 +263,15 @@ contract-review-app-aiclass/
 | *…took too long…* | The workflow ran for more than 2 minutes | Speed up the workflow or raise `REQUEST_TIMEOUT_MS` |
 | *We couldn't send your feedback…* | Supabase keys missing from `config.js`, or no network | Check `supabaseUrl` and `supabaseAnonKey`; the browser console has the underlying error |
 | *Couldn't load chat history* | Same as above | Same as above, then click **Try again** |
+| *Couldn't load your saved responses…* or *Couldn't download your responses…* (Download Responses) | Same as above; no file is saved | Check the keys and your connection, then try again |
+| Download Responses button is missing | `supabaseUrl` or `supabaseAnonKey` isn't set in `config.js` | Add both keys; the button only shows when Supabase is configured |
 | Chats aren't appearing in history | Saves fail silently by design | Look for `[chat history] save failed` in the browser console |
 
 ## Privacy
 
 The PDF preview happens entirely in your browser. When you upload a PDF, the full file is sent to the ingestion webhook you configured. Only point the app at workflows you trust with your contracts.
 
-Questions, answers, citations and contract names are saved to Supabase, and **anyone with the publishable key can read them** (there is no login). The key ships in the page, so treat saved chats as visible to anyone who can open the app. Feedback is write-only for the public; read it in the Supabase dashboard.
+Questions, answers, citations and contract names are saved to Supabase, and **anyone with the publishable key can read them** (there is no login). The key ships in the page, so treat saved chats as visible to anyone who can open the app. The same applies to **Download Responses**: it exports saved responses from every contract, not only yours. Feedback is write-only for the public; read it in the Supabase dashboard.
 
 ## Limitations
 
