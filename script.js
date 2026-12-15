@@ -664,7 +664,7 @@
       });
   }
 
-  // Used by history.js to render a saved conversation with the same components.
+  // Used by saved-chats.js to render a saved conversation with the same components.
   window.ContractReviewChat = {
     renderSavedTurn: renderSavedTurn,
     el: el,

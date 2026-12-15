@@ -51,9 +51,9 @@
 
   if (!dialog || typeof dialog.showModal !== "function") {
     // Very old browsers without <dialog>: hide the entry point rather than break.
-    if (openBtn) openBtn.hidden = true;
-    return;
+    return; // button stays hidden (it starts with the .hidden class)
   }
+  openBtn.classList.remove("hidden");
 
   // ---------- Validation ----------
   function selectedRating() {

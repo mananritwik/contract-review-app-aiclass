@@ -225,8 +225,8 @@ contract-review-app-aiclass/
 ├── script.js            # Upload + ingestion, chat rendering, webhook calls, error handling, chat saving/restore
 ├── db.js                # Supabase client and every database call (feedback, chat_messages)
 ├── feedback.js          # Feedback modal: validation, states, submit
-├── history.js           # Chat history modal: contract list and saved conversations
-├── download.js          # Download Responses modal: count, presets, config.json export
+├── saved-chats.js       # Chat history modal: contract list and saved conversations
+├── responses-export.js  # Download Responses modal: count, presets, config.json export
 ├── supabase/migrations/ # SQL for the tables, index, RLS policies and history view
 ├── config.example.js    # Template; copy to config.js
 ├── config.js            # Your webhook URLs and Supabase keys (git-ignored, create it yourself)
@@ -264,7 +264,7 @@ contract-review-app-aiclass/
 | *We couldn't send your feedback…* | Supabase keys missing from `config.js`, or no network | Check `supabaseUrl` and `supabaseAnonKey`; the browser console has the underlying error |
 | *Couldn't load chat history* | Same as above | Same as above, then click **Try again** |
 | *Couldn't load your saved responses…* or *Couldn't download your responses…* (Download Responses) | Same as above; no file is saved | Check the keys and your connection, then try again |
-| Download Responses button is missing | `supabaseUrl` or `supabaseAnonKey` isn't set in `config.js` | Add both keys; the button only shows when Supabase is configured |
+| Chat history or Download Responses button is missing | `supabaseUrl` or `supabaseAnonKey` isn't set in `config.js`, or a content blocker (such as Brave Shields) stopped that button's script. Each button appears only once its script runs, so a blocked script hides the button instead of leaving a dead one | Add both keys. If they're set, check the blocker's list of blocked requests and allow the page |
 | Chats aren't appearing in history | Saves fail silently by design | Look for `[chat history] save failed` in the browser console |
 
 ## Privacy

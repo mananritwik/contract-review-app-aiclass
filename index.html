@@ -19,11 +19,11 @@
       <span class="badge">Prototype</span>
     </div>
     <nav class="topbar-actions" aria-label="App">
-      <button type="button" id="historyBtn" class="btn btn-secondary btn-with-icon" aria-label="Chat history" aria-haspopup="dialog" aria-controls="historyDialog">
+      <button type="button" id="historyBtn" class="btn btn-secondary btn-with-icon hidden" aria-label="Chat history" aria-haspopup="dialog" aria-controls="historyDialog">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
         <span>Chat history</span>
       </button>
-      <button type="button" id="feedbackBtn" class="btn btn-secondary btn-with-icon" aria-label="Feedback" aria-haspopup="dialog" aria-controls="feedbackDialog">
+      <button type="button" id="feedbackBtn" class="btn btn-secondary btn-with-icon hidden" aria-label="Feedback" aria-haspopup="dialog" aria-controls="feedbackDialog">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span>Feedback</span>
       </button>
@@ -74,7 +74,7 @@
         <h2 id="chatTitle" class="panel-title">Ask about this contract</h2>
         <div class="panel-head-actions">
           <span class="status"><span class="status-dot" aria-hidden="true"></span>Answers cite the contract</span>
-          <button type="button" id="downloadBtn" class="btn btn-secondary btn-sm btn-with-icon" aria-label="Download Responses" aria-haspopup="dialog" aria-controls="downloadDialog">
+          <button type="button" id="downloadBtn" class="btn btn-secondary btn-sm btn-with-icon hidden" aria-label="Download Responses" aria-haspopup="dialog" aria-controls="downloadDialog">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
             <span>Download Responses</span>
           </button>
@@ -261,7 +261,10 @@
   <script src="db.js"></script>
   <script src="script.js"></script>
   <script src="feedback.js"></script>
-  <script src="history.js"></script>
-  <script src="download.js"></script>
+  <!-- Neutral file names: ad blockers (e.g. Brave Shields) block scripts named
+       history.js / download.js. Each script reveals its own button once it runs,
+       so a blocked script never leaves a button that does nothing. -->
+  <script src="saved-chats.js"></script>
+  <script src="responses-export.js"></script>
 </body>
 </html>

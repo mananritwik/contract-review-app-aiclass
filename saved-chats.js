@@ -23,9 +23,9 @@
   // Hide the entry point when there's nothing to show: no <dialog> support,
   // or Supabase isn't set up in config.js.
   if (!dialog || typeof dialog.showModal !== "function" || !db || !chat || !db.isConfigured()) {
-    if (openBtn) openBtn.hidden = true;
-    return;
+    return; // button stays hidden (it starts with the .hidden class)
   }
+  openBtn.classList.remove("hidden");
 
   var view = "list";          // "list" | "thread"
   var openContract = null;    // contract shown in thread view
