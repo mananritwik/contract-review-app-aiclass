@@ -111,8 +111,15 @@
     submitBtn.disabled = on;
     spinner.classList.toggle("hidden", !on);
     submitLabel.textContent = on ? "Sending…" : "Submit feedback";
+    // Text fields go read-only (they keep focus and stay readable); radios and
+    // buttons have no read-only state, so they are disabled.
     Array.prototype.forEach.call(form.elements, function (field) {
-      if (field !== submitBtn && field.tagName !== "FIELDSET") field.disabled = on;
+      if (field === submitBtn || field.tagName === "FIELDSET") return;
+      if (field.tagName === "TEXTAREA" || (field.tagName === "INPUT" && field.type !== "radio")) {
+        field.readOnly = on;
+      } else {
+        field.disabled = on;
+      }
     });
   }
 

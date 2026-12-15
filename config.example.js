@@ -1,5 +1,7 @@
 // Copy this file to config.js and paste your two n8n webhook URLs below.
-// config.js is git-ignored so your URLs stay private.
+// config.js is git-ignored, so the URLs stay out of the repo. They are NOT
+// secret once the site is deployed: every visitor's browser downloads this
+// file. Protect the webhooks in n8n (or behind a proxy) before sharing the app.
 window.APP_CONFIG = {
   // Receives the PDF once, right after upload, and indexes it.
   ingestWebhookUrl: "https://YOUR-INSTANCE.app.n8n.cloud/webhook/YOUR-INGEST-WEBHOOK-ID",

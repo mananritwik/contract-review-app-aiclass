@@ -6,7 +6,8 @@
   //   into a single shared vector store (cleared on every upload).
   // - CHAT_URL receives just the typed message and returns
   //   { response, citation: [], reasoning }.
-  // The URLs live in config.js (not committed). See config.example.js.
+  // The URLs live in config.js (kept out of git, but downloaded by every
+  // visitor, so not secret). See config.example.js.
   var config = window.APP_CONFIG || {};
 
   function readUrl(value) {
@@ -55,6 +56,9 @@
   // Bumped on every upload or removal, so a slow ingestion response for an
   // older file can't mark a newer one as ready.
   var ingestId = 0;
+  // In-flight requests, aborted when the contract is replaced or removed.
+  var ingestController = null;
+  var chatController = null;
 
   // ---------- Helpers ----------
   function showToast(text) {
@@ -93,11 +97,21 @@
       return;
     }
 
+    // The review service keeps one shared index and rebuilds it on every upload.
+    // A second upload while the first is still indexing could leave the wrong
+    // contract in the index, so wait for the current one to finish.
+    if (isIndexing()) {
+      showToast("Wait for the current contract to finish indexing, then replace it.");
+      return;
+    }
+
+    abortChat();
     if (currentUrl) URL.revokeObjectURL(currentUrl);
     currentFile = file;
     currentUrl = URL.createObjectURL(file);
 
     pdfFrame.src = currentUrl;
+    pdfFrame.title = "Contract PDF preview: " + file.name;
     fileName.textContent = file.name;
     fileName.title = file.name;
     fileSize.textContent = formatSize(file.size);
@@ -119,8 +133,11 @@
     currentUrl = null;
     currentFile = null;
     pdfFrame.removeAttribute("src");
+    pdfFrame.title = "Contract PDF preview";
     fileInput.value = "";
 
+    abortIngest();
+    abortChat();
     ingestId++;
     ready = false;
     setIngestStatus(null);
@@ -151,21 +168,26 @@
   function ingest(file) {
     var id = ++ingestId;
     ready = false;
-    updateChatState();
 
     if (!HAS_INGEST) {
       setIngestStatus("error", "No ingestion webhook set. Add ingestWebhookUrl to config.js (see config.example.js).");
+      updateChatState();
       return;
     }
 
     setIngestStatus("pending", "Indexing contract…");
+    updateChatState();
 
     var form = new FormData();
     form.append("data", file, file.name);
 
-    postForm(INGEST_URL, form)
+    abortIngest();
+    ingestController = typeof AbortController !== "undefined" ? new AbortController() : null;
+
+    postForm(INGEST_URL, form, ingestController)
       .then(function () {
         if (id !== ingestId) return;
+        ingestController = null;
         ready = true;
         setIngestStatus("ready", "Indexed · ready for questions");
         updateChatState();
@@ -173,9 +195,24 @@
       })
       .catch(function (err) {
         if (id !== ingestId) return;
+        ingestController = null;
         setIngestStatus("error", ingestErrorMessage(err));
         updateChatState();
       });
+  }
+
+  function isIndexing() {
+    return ingestStatus.classList.contains("pending");
+  }
+
+  function abortIngest() {
+    if (ingestController) ingestController.abort();
+    ingestController = null;
+  }
+
+  function abortChat() {
+    if (chatController) chatController.abort();
+    chatController = null;
   }
 
   function openPicker() {
@@ -186,13 +223,9 @@
     e.stopPropagation();
     openPicker();
   });
+  // Clicking anywhere in the drop area also opens the picker (mouse convenience;
+  // keyboard and screen reader users get the real "Browse files" button).
   dropzone.addEventListener("click", openPicker);
-  dropzone.addEventListener("keydown", function (e) {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      openPicker();
-    }
-  });
   replaceBtn.addEventListener("click", openPicker);
   removeBtn.addEventListener("click", clearFile);
 
@@ -254,11 +287,17 @@
   function addTyping() {
     var bubble = addRow("assistant");
     var dots = el("span", "typing");
+    dots.appendChild(el("span", "sr-only", "Assistant is typing"));
     dots.appendChild(el("span"));
     dots.appendChild(el("span"));
     dots.appendChild(el("span"));
     bubble.appendChild(dots);
     return bubble;
+  }
+
+  // Scrolls only the live thread, never the history panel's container.
+  function scrollIfLive(bubble) {
+    if (messages.contains(bubble)) scrollToBottom();
   }
 
   function renderAnswer(bubble, data) {
@@ -272,7 +311,7 @@
     var hasCitations = data.citation.length > 0;
     var hasReasoning = data.reasoning !== "";
     if (!hasCitations && !hasReasoning) {
-      scrollToBottom();
+      scrollIfLive(bubble);
       return;
     }
 
@@ -297,7 +336,7 @@
     }
 
     bubble.appendChild(sources);
-    scrollToBottom();
+    scrollIfLive(bubble);
   }
 
   function renderError(bubble, text) {
@@ -311,10 +350,14 @@
   // or throws if it doesn't have that shape.
   function normalizeResult(raw) {
     var data = raw;
-    if (typeof data === "string") data = JSON.parse(data);
+    // n8n can return the JSON double-encoded as a string
+    if (typeof data === "string") {
+      try { data = JSON.parse(data); } catch (e) { throw new Error("bad-shape"); }
+    }
     // n8n sometimes wraps items in an array
     if (Array.isArray(data)) data = data[0];
-    if (!data || typeof data !== "object" || typeof data.response !== "string") {
+    if (!data || typeof data !== "object" || typeof data.response !== "string" ||
+        data.response.trim() === "") {
       throw new Error("bad-shape");
     }
 
@@ -334,8 +377,11 @@
 
   // POSTs multipart form-data with a timeout. Resolves with the response body
   // text, or rejects with Error("http") (with .status) / AbortError / network error.
-  function postForm(url, form) {
-    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  // Pass a controller to be able to cancel the request from outside.
+  function postForm(url, form, controller) {
+    if (controller === undefined) {
+      controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    }
     var timer = controller
       ? setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS)
       : null;
@@ -361,11 +407,11 @@
   }
 
   // Sends only the message. The contract is already in the vector store.
-  function askWebhook(message) {
+  function askWebhook(message, controller) {
     var form = new FormData();
     form.append("message", message);
 
-    return postForm(CHAT_URL, form).then(function (body) {
+    return postForm(CHAT_URL, form, controller).then(function (body) {
       var parsed;
       try {
         parsed = JSON.parse(body);
@@ -440,19 +486,30 @@
 
     // Captured now, so a Replace mid-request can't file the answer under another contract.
     var contractName = currentContractName();
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    chatController = controller;
 
-    askWebhook(text)
+    askWebhook(text, controller)
       .then(function (data) {
         renderAnswer(bubble, data);
         saveTurn(contractName, text, data);
       })
       .catch(function (err) {
+        // Cancelled because the contract was replaced or removed. Replace clears
+        // the thread; Remove keeps it, so swap the typing dots for a note.
+        if (controller && controller.signal.aborted && chatController !== controller) {
+          if (messages.contains(bubble)) {
+            renderError(bubble, "Not answered: the contract was removed before a reply arrived.");
+          }
+          return;
+        }
         renderError(bubble, errorMessage(err));
       })
       .finally(function () {
+        if (chatController === controller) chatController = null;
         waiting = false;
         updateSendState();
-        chatInput.focus();
+        if (ready) chatInput.focus();
       });
   }
 
@@ -468,6 +525,7 @@
   // Locks the input and suggestion chips until the current PDF is indexed.
   function updateChatState() {
     chatInput.disabled = !ready;
+    replaceBtn.disabled = isIndexing();
     if (ready) {
       chatInput.placeholder = "Ask a question about the contract…";
     } else if (currentFile && ingestStatus.classList.contains("error")) {
@@ -513,8 +571,10 @@
   var welcomeRow = messages.querySelector(".message");
 
   function currentContractName() {
-    return db ? db.contractNameFromFile(currentFile && currentFile.name)
+    var name = db ? db.contractNameFromFile(currentFile && currentFile.name)
       : ((currentFile && currentFile.name) || "Untitled contract");
+    // Matches the database limit, so long names still save and restore.
+    return name.slice(0, 255);
   }
 
   // Fire-and-forget. Runs after the answer is on screen; a failure is only logged.
@@ -525,8 +585,8 @@
   function saveTurn(contractName, question, data) {
     if (!db) return;
     var row = {
-      contract_name: contractName,
-      question: question,
+      contract_name: contractName.slice(0, 255),
+      question: question.slice(0, 10000),
       response: data.response,
       citation: data.citation,
       reasoning: data.reasoning
@@ -576,6 +636,8 @@
           block.remove();
           return;
         }
+        // Don't have screen readers read out every restored turn.
+        messages.setAttribute("aria-live", "off");
         block.textContent = "";
         var label = rows.length + (rows.length === 1 ? " earlier question" : " earlier questions");
         if (rows.length >= db.CONVERSATION_LIMIT) label = "Latest " + rows.length + " earlier questions";
@@ -584,6 +646,7 @@
         block.appendChild(el("div", "thread-divider", "New questions"));
         suggestions.classList.add("hidden");
         scrollToBottom();
+        setTimeout(function () { messages.setAttribute("aria-live", "polite"); }, 0);
       })
       .catch(function (err) {
         if (id !== restoreId) return;
@@ -604,6 +667,7 @@
   // Used by history.js to render a saved conversation with the same components.
   window.ContractReviewChat = {
     renderSavedTurn: renderSavedTurn,
+    el: el,
     currentContractName: function () { return currentFile ? currentContractName() : null; }
   };
 

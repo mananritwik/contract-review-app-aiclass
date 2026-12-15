@@ -20,7 +20,9 @@
   var threadMeta = document.getElementById("historyThreadMeta");
   var thread = document.getElementById("historyThread");
 
-  if (!dialog || typeof dialog.showModal !== "function" || !db || !chat) {
+  // Hide the entry point when there's nothing to show: no <dialog> support,
+  // or Supabase isn't set up in config.js.
+  if (!dialog || typeof dialog.showModal !== "function" || !db || !chat || !db.isConfigured()) {
     if (openBtn) openBtn.hidden = true;
     return;
   }
@@ -31,12 +33,7 @@
   var lastFocusedItem = null;
 
   // ---------- Helpers ----------
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
+  var el = chat.el;
 
   var timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   var dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -78,6 +75,7 @@
   function showLoading(label) {
     stateBox.className = "modal-body history-state loading";
     stateBox.textContent = "";
+    stateBox.removeAttribute("role");
     stateBox.setAttribute("aria-busy", "true");
     stateBox.appendChild(el("span", "sr-only", label));
     for (var i = 0; i < 3; i++) {
@@ -122,12 +120,14 @@
   }
 
   // ---------- List view ----------
-  function loadList() {
+  // quiet: refresh in place (after a background save) without moving focus.
+  function loadList(quiet) {
+    quiet = quiet === true;
     view = "list";
     openContract = null;
     setHeader("Chat history", false);
     var id = ++requestId;
-    showLoading("Loading chat history");
+    if (!quiet) showLoading("Loading chat history");
 
     db.fetchHistorySummary()
       .then(function (rows) {
@@ -137,18 +137,20 @@
             "Upload a contract and ask a question. Each answered question is saved here, grouped by contract.");
           return;
         }
-        renderList(rows);
+        renderList(rows, quiet);
       })
       .catch(function (err) {
         if (id !== requestId) return;
         console.warn("[chat history] list failed:", err && err.message);
         showMessage("error", "Couldn't load chat history",
           "Check your internet connection and try again.",
-          { label: "Try again", primary: true, run: loadList });
+          { label: "Try again", primary: true, run: function () { loadList(); } });
       });
   }
 
-  function renderList(rows) {
+  function renderList(rows, quiet) {
+    var hadFocus = list.contains(document.activeElement);
+    var focusedContract = hadFocus && document.activeElement.dataset ? document.activeElement.dataset.contract : null;
     list.textContent = "";
     var current = chat.currentContractName();
     rows.forEach(function (row) {
@@ -185,6 +187,12 @@
     });
     showOnly(listView);
 
+    // A background refresh keeps focus where it was (or leaves it alone).
+    if (quiet) {
+      var same = focusedContract && list.querySelector('[data-contract="' + cssEscape(focusedContract) + '"]');
+      if (same) same.focus();
+      return;
+    }
     // Coming back from a conversation: return focus to the row that opened it.
     var target = lastFocusedItem && list.querySelector('[data-contract="' + cssEscape(lastFocusedItem) + '"]');
     (target || list.querySelector(".history-item")).focus();
@@ -195,13 +203,17 @@
   }
 
   // ---------- Thread view ----------
-  function loadThread(contractName) {
+  // quiet: refresh in place (after a background save) without moving focus.
+  function loadThread(contractName, quiet) {
+    quiet = quiet === true;
     view = "thread";
     openContract = contractName;
     setHeader(contractName, true);
     var id = ++requestId;
-    showLoading("Loading conversation");
-    backBtn.focus();
+    if (!quiet) {
+      showLoading("Loading conversation");
+      backBtn.focus();
+    }
 
     db.fetchConversation(contractName)
       .then(function (rows) {
@@ -209,7 +221,7 @@
         if (!rows.length) {
           showMessage("empty", "No messages for this contract",
             "This conversation may have been removed.",
-            { label: "Back to all contracts", run: loadList });
+            { label: "Back to all contracts", run: function () { loadList(); } });
           return;
         }
         thread.textContent = "";
@@ -219,7 +231,7 @@
         if (rows.length >= db.CONVERSATION_LIMIT) meta = "Latest " + meta;
         threadMeta.textContent = meta;
         showOnly(threadView);
-        dialog.scrollTop = 0;
+        if (!quiet) dialog.scrollTop = 0;
       })
       .catch(function (err) {
         if (id !== requestId) return;
@@ -237,7 +249,7 @@
     loadList(); // always refetch, so newly saved questions show up
   });
 
-  backBtn.addEventListener("click", loadList);
+  backBtn.addEventListener("click", function () { loadList(); });
 
   Array.prototype.forEach.call(dialog.querySelectorAll("[data-history-close]"), function (btn) {
     btn.addEventListener("click", function () { dialog.close(); });
@@ -255,7 +267,7 @@
   // A question was saved while the panel is open: refresh what's on screen.
   document.addEventListener("chat-saved", function (e) {
     if (!dialog.open) return;
-    if (view === "list") loadList();
-    else if (openContract === e.detail.contract_name) loadThread(openContract);
+    if (view === "list") loadList(true);
+    else if (openContract === e.detail.contract_name) loadThread(openContract, true);
   });
 })();
