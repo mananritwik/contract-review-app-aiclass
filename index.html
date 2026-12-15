@@ -72,7 +72,13 @@
     <section class="panel chat-panel" aria-labelledby="chatTitle">
       <div class="panel-head">
         <h2 id="chatTitle" class="panel-title">Ask about this contract</h2>
-        <span class="status"><span class="status-dot" aria-hidden="true"></span>Answers cite the contract</span>
+        <div class="panel-head-actions">
+          <span class="status"><span class="status-dot" aria-hidden="true"></span>Answers cite the contract</span>
+          <button type="button" id="downloadBtn" class="btn btn-secondary btn-sm btn-with-icon" aria-label="Download Responses" aria-haspopup="dialog" aria-controls="downloadDialog">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+            <span>Download Responses</span>
+          </button>
+        </div>
       </div>
 
       <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Conversation">
@@ -137,6 +143,40 @@
     <div id="historyThreadView" class="hidden">
       <p id="historyThreadMeta" class="history-thread-meta"></p>
       <div id="historyThread" class="messages history-thread" role="log" aria-label="Saved conversation"></div>
+    </div>
+  </dialog>
+
+  <!-- Download Responses: exports saved rows from Supabase chat_messages as config.json. -->
+  <dialog id="downloadDialog" class="modal" aria-labelledby="downloadTitle" aria-describedby="downloadCount">
+    <div class="modal-head">
+      <h2 id="downloadTitle" class="modal-title">Download responses</h2>
+      <button type="button" class="icon-btn" data-download-close aria-label="Close download responses">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <p id="downloadCount" class="modal-intro" role="status">Counting saved responses…</p>
+
+      <div id="downloadError" class="form-alert hidden" role="alert">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+        <span id="downloadErrorText"></span>
+      </div>
+
+      <fieldset id="downloadOptions" class="download-options hidden">
+        <legend class="field-label">How many of the most recent responses?</legend>
+        <div class="download-presets">
+          <button type="button" class="btn btn-secondary" data-download-limit="5">Last 5</button>
+          <button type="button" class="btn btn-secondary" data-download-limit="10">Last 10</button>
+          <button type="button" class="btn btn-secondary" data-download-limit="20">Last 20</button>
+          <button type="button" class="btn btn-secondary" data-download-limit="all">All</button>
+        </div>
+        <p class="download-hint">Saved as config.json, oldest question first.</p>
+      </fieldset>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-download-close>Close</button>
+      </div>
     </div>
   </dialog>
 
@@ -222,5 +262,6 @@
   <script src="script.js"></script>
   <script src="feedback.js"></script>
   <script src="history.js"></script>
+  <script src="download.js"></script>
 </body>
 </html>

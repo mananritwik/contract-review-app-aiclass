@@ -851,6 +851,36 @@ button { font: inherit; }
 
 @keyframes pulse { 50% { opacity: 0.5; } }
 
+/* ---------- Download responses ---------- */
+.panel-head-actions { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.panel-head-actions .status { white-space: nowrap; }
+/* Too narrow for title, note and button on one line: drop the note. */
+.chat-panel { container-type: inline-size; }
+@container (max-width: 600px) {
+  .panel-head-actions .status { display: none; }
+}
+/* Phones: icon-only button (aria-label keeps its name), like the top bar. */
+@container (max-width: 400px) {
+  #downloadBtn span { display: none; }
+  #downloadBtn { min-height: var(--space-10); min-width: var(--space-10); }
+}
+.btn-sm {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  white-space: nowrap;
+}
+.download-options { margin: 0 0 var(--space-5); padding: 0; border: 0; min-width: 0; }
+.download-options .field-label { margin-bottom: var(--space-3); }
+.download-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
+.download-hint {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--muted);
+}
+.modal-intro.download-done { color: var(--success); }
+
 /* Form */
 .feedback-form { display: flex; flex-direction: column; }
 
@@ -1044,6 +1074,8 @@ button { font: inherit; }
   .history-intro, .history-thread-meta { padding-left: var(--space-5); padding-right: var(--space-5); }
   .history-thread { padding: var(--space-4) var(--space-5) var(--space-5); }
   .topbar-actions .btn { min-height: var(--space-10); }
+  .download-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .download-presets .btn { min-height: var(--space-10); }
 }
 
 @media (prefers-reduced-motion: reduce) {

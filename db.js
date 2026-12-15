@@ -103,7 +103,50 @@
     });
   }
 
+  // Number of saved responses (all contracts). Head-only request: no rows returned.
+  function countResponses() {
+    return requireClient().then(function (db) {
+      return db.from("chat_messages")
+        .select("id", { count: "exact", head: true })
+        .then(function (result) {
+          unwrap(result);
+          return result.count || 0;
+        });
+    });
+  }
+
+  // The most recent `limit` saved responses (all of them when limit is null),
+  // returned oldest first. Selects only the exported columns, never id.
+  // Pages through the results, since the API caps rows per request.
+  var EXPORT_PAGE_SIZE = 1000;
+
+  function fetchRecentResponses(limit) {
+    return requireClient().then(function (db) {
+      var rows = [];
+      function page(from) {
+        var to = from + EXPORT_PAGE_SIZE - 1;
+        if (limit != null) to = Math.min(to, limit - 1);
+        return db.from("chat_messages")
+          .select("question, response, citation, reasoning")
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to)
+          .then(unwrap)
+          .then(function (batch) {
+            batch = batch || [];
+            rows = rows.concat(batch);
+            var wanted = limit == null ? Infinity : limit;
+            if (batch.length === to - from + 1 && rows.length < wanted) return page(to + 1);
+            return rows.slice().reverse();
+          });
+      }
+      return page(0);
+    });
+  }
+
   window.ContractReviewDB = {
+    countResponses: countResponses,
+    fetchRecentResponses: fetchRecentResponses,
     isConfigured: function () { return !!client; },
     contractNameFromFile: contractNameFromFile,
     insertFeedback: insertFeedback,
